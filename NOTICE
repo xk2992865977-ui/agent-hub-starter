@@ -1,0 +1,18 @@
+Agent Hub (agent-hub-starter)
+Copyright 2026 Agent Hub Contributors
+
+This product includes software developed for the Agent Hub open-source
+checkpoint & research workflow framework
+(https://github.com/xk2992865977-ui/agent-hub-starter).
+
+Licensed under the Apache License, Version 2.0 (the "License").
+
+Trademark & Distribution Notice:
+- "Agent Hub" and "Agent Hub Pro" are product names of the original author.
+- In accordance with Section 6 of the Apache License, Version 2.0, this
+  license does not grant permission to use these names to endorse, promote,
+  or misrepresent modified distributions or third-party commercial courses/
+  packages as official Agent Hub releases.
+- Separate proprietary/commercial workflows (Agent Hub Pro / Lab Edition)
+  distributed outside this repository are governed by their own commercial
+  license agreements and are NOT covered by this Apache-2.0 license.

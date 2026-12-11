@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{TITLE}} — 学术泛读</title>
+<style>
+:root {
+  --text: #1a1a1a;
+  --bg: #fafaf8;
+  --card-bg: #ffffff;
+  --accent: #2563eb;
+  --muted: #5f6672;
+  --border: #e5e7eb;
+  --caption-bg: #f4f6fa;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Serif SC", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  line-height: 1.85;
+  padding: 2.5rem 1.5rem 4rem;
+  max-width: 880px;
+  margin: 0 auto;
+  font-size: 16.5px;
+}
+h1 { font-size: 1.85rem; margin: 0 0 .45rem; line-height: 1.35; color: #111; }
+h2 {
+  font-size: 1.32rem;
+  margin: 2.6rem 0 .9rem;
+  color: var(--accent);
+  padding-bottom: .4rem;
+  border-bottom: 1.5px solid var(--border);
+}
+h3 { font-size: 1.08rem; margin: 1.5rem 0 .5rem; color: #222; }
+.meta {
+  color: var(--muted);
+  font-size: .9rem;
+  margin-bottom: 1.8rem;
+  line-height: 1.7;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.meta a { color: var(--accent); text-decoration: none; }
+.summary-box {
+  background: linear-gradient(135deg, #f0f5ff, #f8fafc);
+  border-left: 4px solid var(--accent);
+  padding: 1.25rem 1.4rem;
+  border-radius: 0 10px 10px 0;
+  margin: 1.4rem 0 2rem;
+}
+.summary-box h3 { margin: 0 0 .45rem; color: var(--accent); font-size: 1.05rem; }
+p { margin: .85rem 0; }
+ul, ol { margin: .75rem 0 .95rem 1.4rem; }
+li { margin: .35rem 0; }
+strong { color: #111; }
+blockquote {
+  border-left: 3px solid var(--accent);
+  padding: .6rem 1.1rem;
+  margin: 1.2rem 0;
+  background: #f0f4ff;
+  border-radius: 0 8px 8px 0;
+  color: #2c3440;
+}
+figure {
+  margin: 1.6rem 0 2rem;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .04);
+}
+figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+}
+figcaption {
+  background: var(--caption-bg);
+  border-top: 1px solid var(--border);
+  padding: .95rem 1.2rem;
+  font-size: .92rem;
+  line-height: 1.72;
+  color: #2d333b;
+}
+figcaption .fig-meta {
+  font-weight: 600;
+  color: #111;
+  margin-bottom: .35rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.4rem 0;
+  font-size: .92rem;
+  background: var(--card-bg);
+}
+td, th { border: 1px solid var(--border); padding: .55rem .85rem; text-align: left; }
+th { background: #f3f5f9; font-weight: 600; }
+.tag-note {
+  display: inline-block;
+  font-size: .82rem;
+  color: var(--muted);
+  background: #eef1f6;
+  padding: .1rem .5rem;
+  border-radius: 4px;
+  margin-right: .35rem;
+}
+@media (max-width: 640px) {
+  body { font-size: 15.5px; padding: 1.2rem 1rem 3rem; }
+  h1 { font-size: 1.45rem; }
+}
+</style>
+</head>
+<body>
+  <h1>{{TITLE}}</h1>
+  <div class="meta">
+    {{META_INFO}}
+  </div>
+
+  <div class="summary-box">
+    <h3>一句话结论</h3>
+    <p>{{ONE_LINE_CONCLUSION}}</p>
+  </div>
+
+  <h2>一、研究对象与核心问题</h2>
+  {{BACKGROUND_AND_QUESTION}}
+
+  <h2>二、关键实验与逐图解析</h2>
+  {{FIGURES_AND_RESULTS}}
+
+  <h2>三、局限性与可信度评估</h2>
+  {{LIMITATIONS}}
+</body>
+</html>

@@ -1,0 +1,35 @@
+# 操作系统与编辑器垃圾文件
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.tmp
+
+# Python 缓存与本机路径配置（不进跨机同步）
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+*local*.json
+
+# 严禁同步的大型模拟轨迹、原始影像与数据包
+*.xtc
+*.trr
+*.dcd
+*.edr
+*.cpt
+*.nc
+*.h5
+*.hdf5
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+*.tif
+*.tiff
+*.czi
+*.lif
+*.nd2
+*.zip
+*.tar.gz
+*.7z

@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B -S \"${CLAUDE_PLUGIN_ROOT}/hub-sync/hook.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "auto|manual",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B -S \"${CLAUDE_PLUGIN_ROOT}/hub-sync/hook.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

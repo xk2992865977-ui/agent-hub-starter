@@ -1,0 +1,13 @@
+{
+  "name": "agent-hub",
+  "version": "1.3.0",
+  "description": "Zero-dependency cross-session, multi-track checkpoint & unified on-demand tool router (11ms handoff & tool dispatch, concurrency-safe archival, cross-topic search).",
+  "author": {
+    "name": "agent-hub"
+  },
+  "repository": "https://github.com/xk2992865977-ui/agent-hub-starter",
+  "skills": [
+    "./hub-sync"
+  ],
+  "hooks": "./.claude-plugin/hooks.json"
+}

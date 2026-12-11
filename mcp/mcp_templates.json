@@ -1,0 +1,37 @@
+{
+  "_comment": "通用科研 MCP 标准模板（按需挑选，切勿全部盲装；Windows 下 npx/uvx 可由 setup_mcp.ps1 自动填入本机实测路径）",
+  "mcpServers": {
+    "illustrator": {
+      "description": "Adobe Illustrator 矢量文档读取、编辑与导出（66 个工具，基于 ie3jp/illustrator-mcp-server，要求 Node.js >= 20 且本机已装 Adobe Illustrator）",
+      "command": "npx",
+      "args": [
+        "-y",
+        "illustrator-mcp-server@1.14.0"
+      ],
+      "env": {
+        "ILLUSTRATOR_MCP_NO_UPDATE_CHECK": "1"
+      }
+    },
+    "office-powerpoint-mcp": {
+      "description": "可编辑 PPTX 读写与排版（锁定 2.0.7 + mcp<2 以规避 MCP Python SDK 2.x 兼容问题，要求本机已装 uv/uvx）",
+      "command": "uvx",
+      "args": [
+        "--with",
+        "mcp<2",
+        "--from",
+        "office-powerpoint-mcp-server==2.0.7",
+        "ppt_mcp_server"
+      ],
+      "env": {}
+    },
+    "r-mcptools": {
+      "description": "可选：R 语言执行与 ggplot2 科研作图（要求本机已装 R 及 R 包 mcptools、btw）",
+      "command": "Rscript",
+      "args": [
+        "-e",
+        "mcptools::mcp_server(tools = list(btw::btw_tool_run_r, btw::btw_tool_env_describe_environment, btw::btw_tool_docs_help_page))"
+      ],
+      "env": {}
+    }
+  }
+}
