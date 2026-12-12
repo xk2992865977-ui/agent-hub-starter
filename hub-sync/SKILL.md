@@ -34,16 +34,15 @@ description: >-
 
 1. **锁定目标**：确认当前会话对应的课题与支线卡；无法判断时先询问，严禁误写。多轨模式默认**仅更新当前 `tracks/<track>.md`**，严禁并发改写 `PROGRESS.md` 或其他支线；仅新增全局共享参数/脚本、外置配置或支线结项时同步 `PROGRESS.md`；单线模式更新 `PROGRESS.md`。
 2. **写前重读 + 防并发覆盖铁律（解决同支线多窗口顺序/同时存档冲突）**：
-   * 写入前**必须重新读取最新目标卡片**，并执行 `python -B <skill_dir>/check.py --rev <card>` 获取当前修订指纹 `rev`。
+   * 写入前**必须重新读取最新目标卡片**，并执行 `python -B <skill_dir>/check.py --rev <card> --include-body` 从同一次读取获取完整内容和当前修订指纹 `rev`。
    * 若发现磁盘上的 `updated_at` / `summary` / `最近一次会话记录` 已被另一并行会话更新，**必须合并保留**前序会话的进展、待办与摘要，**严禁依据旧上下文覆盖，也严禁使用 `write_file(Overwrite=True)` 整文件覆写**。
-   * 正文待办/参数区修改一律用窄范围 `edit_file`（如遇并发改动导致匹配失败，重读合并后再改）。
-   * Frontmatter 精确本机时间戳、`status`/`summary` 与 `最近一次会话记录` 推荐交由带跨进程文件锁、原子替换与 CAS 乐观锁的脚本写入：
+   * 正文与元数据一起提交。正文改动用临时 UTF-8 JSON 文件，内容如 `[{"old":"原文唯一片段","new":"替换内容"}]`。仅允许修改 frontmatter 与最近会话章节之间的正文，不直接编辑进度卡。没有正文改动则省略 `--patch`。
+   * 使用本次读档的原始修订指纹，提交前不可只刷新指纹。现有会话 ID 可通过 `--session` 指定。
      ```bash
-     python -B <skill_dir>/check.py --touch <card> --expect-rev <rev> --summary "合并后的一句话摘要" --done "本轮做了什么" --next "下次接着做什么"
+     python -B <skill_dir>/check.py --touch <card> --expect-rev <rev> --patch <edits.json> --summary "合并摘要" --done "本轮完成" --next "待办"
      ```
-     * 若编辑正文后才调用 `--touch`，先再取一次 `--rev`（或纯追加日志场景直接加 `--on-conflict merge` 自动合并）；
-     * 若另一会话恰好同时抢写，脚本自动拦截并返回退出码 `3`（`conflict: true`，附对方刚写入的最新 `current_rev`、`summary` 与日志），此时立即重读合并后用 `current_rev` 重试即可，物理杜绝静默覆盖与写坏文件；
-     * 6 小时内同支线连续多次存档时，`--touch` 会自动将前序会话保留为 `* **并行会话（时间）**：...`，防止顺序存档冲掉上一个窗口的记录。
+   * 退出码 3 时重读、合并双方进展和待办，重新生成补丁再提交。只有纯追加日志可以指定 `--on-conflict merge`，冲突时正文和状态变更均会被拒绝。同机新版本写入者共享系统锁。跨设备先同步和核对差异，避免同时修改同一张卡。
+   * 最近会话只展示有限条目。历史以每次提交一份 JSON 存放在课题的 `history/`，按需用 `search.py <词> --scope history` 查找。若返回 `history_pending`，卡片已提交，下一次存档自动恢复历史，勿重复提交。
 3. **必更 frontmatter 与路径规范**：确保卡片保留规范 YAML frontmatter（`id` / `status` / `updated_at` / `aliases` / `workspace` / `summary`），遵循 [AGENTS.md](../AGENTS.md) 全相对路径与大文件不入仓红线；新踩的关键报错沉淀至 `references/`。
 4. **结项与回读校验**：结项时先改 `status: done`，经用户确认后再决定是否移入 `tracks/_done/` 并同步索引。存档完成后运行 `python -B <skill_dir>/check.py --check --target <card>` 校验 0 错误，并向用户反馈更新路径、是否合并了并行会话进展、是否同步总控台及本轮摘要。
 
@@ -54,7 +53,7 @@ description: >-
 
 ## 口令四：检索 / 查避坑 / 校验仓
 
-* **跨课题全文检索（`检索 <关键词>` / `查避坑 <关键词>`）**：运行 `python -B <skill_dir>/search.py "<关键词>" --format card`（支持 `--project <课题>`、`--scope shared|refs|tracks|done|qa|progress`、`--regex`），毫秒级扫描 `_shared/`、`references/`、`tracks/_done/` 与 `qa_notes/`，原样展示带行号链接的命中卡片，按需再读详情。
+* **跨课题全文检索（`检索 <关键词>` / `查避坑 <关键词>`）**：运行 `python -B <skill_dir>/search.py "<关键词>" --format card`（支持 `--project <课题>`、`--scope shared|refs|tracks|done|qa|progress|history`、`--regex`），毫秒级扫描 `_shared/`、`references/`、`tracks/_done/` 与 `qa_notes/`，原样展示带行号链接的命中卡片，按需再读详情。
 * **仓库静态体检（`校验仓` / `hub check`）**：运行 `python -B <skill_dir>/check.py --check`，一键检查全仓 frontmatter、索引漂移、`_tools/` 结构、相对路径断链、绝对路径违规与 `.sh` 换行/BOM。
 
 ## 口令五：工具 / 工具箱 / tools / 用 <词>（`_tools/` 按需路由，零提示词膨胀）

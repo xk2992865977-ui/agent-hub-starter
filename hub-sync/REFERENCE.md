@@ -31,18 +31,20 @@
 ## 3. 写路径并发安全与全仓校验（[check.py](./check.py)）
 
 * **同支线多会话顺序 / 同时存档防 Bug 机制**：
-  1. **跨平台排他文件锁（`FileLock`）**：锁文件落于系统临时目录 `tempfile.gettempdir()/agent-hub-locks/<hash>.lock`（绝不污染 Git 与网盘同步），通过原子 `O_CREAT | O_EXCL` 抢锁，内置进程存活检查与 30s 僵尸锁自动回收及随机退避重试。
-  2. **原子替换写入（`atomic_write_bytes`）**：先写入同目录隐藏临时文件 `.name.pid.rand.tmp`（`discover.py` 自动忽略）并 `fsync`，再 `os.replace` 原子切换（Windows 上对瞬时 `PermissionError` 自动重试），杜绝半截写坏。
-  3. **CAS 乐观并发控制（`--rev` + `--touch --expect-rev`）**：默认 `--on-conflict fail` 检测到另一会话抢先提交时立即拦截并返回退出码 **`3`**（附对方刚写入的 `current_rev`、`summary` 与最近日志）；纯追加场景可用 `--on-conflict merge` 在锁内自动合并摘要并保留双边记录。
-  4. **6 小时并行会话日志自动保护**：`--touch --done` 检测到同一卡片在 6 小时内刚由另一会话更新时，自动将前序会话记录保留为 `* **并行会话（时间）**：...`，彻底修复同支线顺序存档冲掉前序记录的问题。
+  1. 同机进程通过系统临时目录中的稳定 `.guard` 文件使用 Windows 字节锁或 POSIX flock。锁由内核随进程退出释放，禁止删除锁文件、按时间抢锁。新旧写入者不共享锁，升级前应停止旧写入任务。
+  2. 版本检查、唯一正文片段替换、元数据和最近会话重建在同一锁内完成，临时文件经 fsync 后用 os.replace 切换。外部编辑器及跨设备网盘不遵守本机锁，跨机协作请按支线分工或先同步再写。
+  3. 使用 `--rev CARD --include-body` 一次读取正文和指纹，CLI 写入必须指定原始指纹，用 `--touch CARD --expect-rev HASH --patch edits.json` 提交，补丁为非空数组，如 `[{"old":"原内容","new":"新内容"}]`。匹配范围仅限正文，按原始文本定位，拒绝重叠。纯日志冲突可选 merge，状态及正文冲突返回 3。
+  4. 每次写入先保存每卡独立的 pending 文件，包含会话标识、时间、修改前后指纹、旧日志、旧摘要与本次增量。提交后在项目 history 目录生成唯一 JSON。若中断，下次写同卡时按指纹完成或放弃未提交的记录，第三种指纹须人工核对。最近 6 小时仅展示最多 5 条并行摘要。历史含原文，按私人项目数据保管，可用 `search.py <词> --scope history` 检索。
 * **全仓静态体检（`--check`）**：校验 frontmatter 完整性与 `status`/`updated_at` 合法性、同课题支线 `id` 去重、`PROGRESS.md` ↔ `tracks/` 索引漂移、仓内相对路径断链（忽略外部平级工作区与代码块/占位符）、绝对路径硬编码违规以及 `.sh` 的 UTF-8 BOM / CRLF 污染。
 
 ## 4. 跨课题零依赖全文检索（[search.py](./search.py)）
 
-* 100% 纯 Python 内存流式扫描（无 `.sqlite` 常驻缓存、零同步冲突），覆盖 `_shared/`、`PROGRESS.md`、`tracks/`、`tracks/_done/`、`references/` 与 `references/qa_notes/`。
+* 100% 纯 Python 内存流式扫描（无 `.sqlite` 常驻缓存、零同步冲突），覆盖 `_shared/`、`PROGRESS.md`、`tracks/`、`tracks/_done/`、`history/`、`references/` 与 `references/qa_notes/`。
 * 支持中英文 NFKC 归一化、引号短语、多词 AND 优先（无全词命中时显式降级部分词命中）、`--regex`、路径/标题/同句共现/共享库加权排序，并输出带 `#L<行号>` 可点击链接与所属章节标题的成品卡片。
 
 ## 5. 排序、代号与工作区匹配契约
+
+CLI 与钩子共同调用 route_handoff。JSON 的 decision.action 为 EMPTY、NO_MATCH、SELECT_PROJECT、SELECT_TRACK 或 LOCKED，只有 LOCKED 才可直接读档。运行错误由 CLI 退出码 2 或钩子报错表示。单线与多线仅 active 计入自动锁定。
 
 * **排序规则**：活跃/进行中优先 → 有效更新时间从新到旧（精确到分钟/秒级时间戳，带时区 ISO 统一按 UTC 比较；纯日期且与文件 `mtime` 同日时自动用 `mtime` 补全 `HH:MM`） → 相对路径字典序破平局。
 * **紧凑代号规则**：课题按展示顺序编号 `1`、`2`…；单支线代号与课题编号合一（兼容 `1a`/`1.1`）；多支线 `2a`/`2b`/`2c`（兼容 `2.1`/`2.2`）；无 `tracks/` 显示 `单线（无子课题卡）`。

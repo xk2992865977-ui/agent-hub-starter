@@ -11,6 +11,7 @@ BRANCH="main"
 LOCAL_SOURCE=""
 DRY_RUN=0
 NO_LINK=0
+ROLLBACK=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -22,10 +23,12 @@ while [[ $# -gt 0 ]]; do
       LOCAL_SOURCE="$2"; shift 2 ;;
     --dry-run)
       DRY_RUN=1; shift ;;
+    --rollback)
+      ROLLBACK=1; shift ;;
     --no-link)
       NO_LINK=1; shift ;;
     -h|--help)
-      echo "用法: ./update_hub.sh [--repo URL] [--branch main] [--dry-run] [--no-link] [--local-source DIR]"
+      echo "用法: ./update_hub.sh [--repo URL] [--branch main] [--dry-run] [--rollback] [--no-link] [--local-source DIR]"
       exit 0 ;;
     *)
       echo "[错误] 未知参数: $1" >&2; exit 2 ;;
@@ -53,6 +56,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+PYTHON=python3
+if ! "$PYTHON" -B -V >/dev/null 2>&1; then PYTHON=python; fi
+ARGS=(-B -X utf8 "$HUB_ROOT/hub-sync/upgrade.py" --root "$HUB_ROOT")
+if [[ "$DRY_RUN" -eq 1 ]]; then ARGS+=(--dry-run); fi
+if [[ "$ROLLBACK" -eq 1 ]]; then
+  ARGS+=(--rollback)
+else
 SRC_ROOT=""
 if [[ -n "$LOCAL_SOURCE" ]]; then
   SRC_ROOT="$(cd "$LOCAL_SOURCE" && pwd)"
@@ -82,82 +92,10 @@ else
   fi
 fi
 
-if [[ ! -f "$SRC_ROOT/AGENTS.md" || ! -f "$SRC_ROOT/hub-sync/SKILL.md" ]]; then
-  echo "[错误] 上游目录校验失败（缺少 AGENTS.md 或 hub-sync/SKILL.md），已终止更新以保护本地仓库。" >&2
-  exit 1
+  ARGS+=(--source "$SRC_ROOT")
 fi
-
-ADDED=0
-UPDATED=0
-UNCHANGED=0
-SKIPPED=0
-
-while IFS= read -r -d '' src_file; do
-  rel="${src_file#$SRC_ROOT/}"
-  top="${rel%%/*}"
-
-  case "$rel" in
-    .git/*|*/.git/*|__pycache__/*|*/__pycache__/*) continue ;;
-  esac
-  if [[ "$rel" == "check_env.ps1" || "$rel" == "check_env.sh" ]]; then
-    SKIPPED=$((SKIPPED + 1))
-    continue
-  fi
-
-  dst_file="$HUB_ROOT/$rel"
-
-  if [[ "$top" == "_shared" ]]; then
-    if [[ -e "$dst_file" || "$rel" != "_shared/README.md" ]]; then
-      SKIPPED=$((SKIPPED + 1))
-      continue
-    fi
-  fi
-
-  case "$rel" in
-    _tools/pro/*|_tools/custom/*)
-      if [[ -e "$dst_file" || ( "$rel" != "_tools/pro/README.md" && "$rel" != "_tools/custom/README.md" ) ]]; then
-        SKIPPED=$((SKIPPED + 1))
-        continue
-      fi
-      ;;
-  esac
-
-  if [[ "$rel" == */* && "$top" != "_template" && -f "$HUB_ROOT/$top/PROGRESS.md" ]]; then
-    echo "  [保护跳过] 检测到个人课题目录 '$top'（含 PROGRESS.md），保留本地文件：$rel"
-    SKIPPED=$((SKIPPED + 1))
-    continue
-  fi
-
-  if [[ ! -f "$dst_file" ]]; then
-    if [[ "$DRY_RUN" -eq 1 ]]; then
-      echo "  [将新增] $rel"
-    else
-      mkdir -p "$(dirname "$dst_file")"
-      cp "$src_file" "$dst_file"
-      [[ "$dst_file" == *.sh ]] && chmod +x "$dst_file"
-      echo "  [已新增] $rel"
-    fi
-    ADDED=$((ADDED + 1))
-  elif ! cmp -s "$src_file" "$dst_file"; then
-    if [[ "$DRY_RUN" -eq 1 ]]; then
-      echo "  [将更新] $rel"
-    else
-      cp "$src_file" "$dst_file"
-      [[ "$dst_file" == *.sh ]] && chmod +x "$dst_file"
-      echo "  [已更新] $rel"
-    fi
-    UPDATED=$((UPDATED + 1))
-  else
-    UNCHANGED=$((UNCHANGED + 1))
-  fi
-done < <(find "$SRC_ROOT" -type f -print0)
-
-echo ""
-echo ">>> 同步汇总：新增 $ADDED 个 · 更新 $UPDATED 个 · 无变化 $UNCHANGED 个 · 保护跳过 $SKIPPED 个"
-if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo "[预演结束] 未改动任何文件；确认无误后去掉 --dry-run 再次运行即可应用更新。"
-  exit 0
-fi
+"$PYTHON" "${ARGS[@]}"
+if [[ "$DRY_RUN" -eq 1 ]]; then exit 0; fi
 
 if [[ "$NO_LINK" -eq 0 && -f "$HUB_ROOT/link_skills.sh" ]]; then
   echo ""
@@ -190,4 +128,4 @@ if [[ -n "$LEGACY_FOUND" ]]; then
 fi
 
 echo ""
-echo "✅ 框架升级完成！你的个人课题、_shared/ 与 _tools/pro|custom 均已完整保留。"
+echo "✅ 框架事务已处理。你的个人课题、_shared/ 与 _tools/pro|custom 均已完整保留。"

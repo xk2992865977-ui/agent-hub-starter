@@ -6,7 +6,7 @@ and `references/qa_notes/` directly in memory (pure Python 3.8+ stdlib, no
 SQLite cache files, no Git/cloud-sync conflicts, full CJK + English support).
 
 Usage:
-  python -B hub-sync/search.py "<query>" [--project NAME] [--scope all|shared|refs|tracks|done|qa|progress] [--regex] [--limit 10] [--format card|json]
+  python -B hub-sync/search.py "<query>" [--project NAME] [--scope all|shared|refs|tracks|done|qa|history|progress] [--regex] [--limit 10] [--format card|json]
 """
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ TOKEN_RE = re.compile(r'"([^"]+)"|\'([^\']+)\'|(\S+)')
 SCOPE_LABELS = {
     "shared": "共享红线",
     "progress": "总控台",
+    "history": "会话历史",
     "tracks": "支线",
     "done": "已归档",
     "qa": "答疑本",
@@ -38,7 +39,7 @@ SCOPE_LABELS = {
     "skill": "入口",
     "other": "文档",
 }
-VALID_SCOPES = {"all", "shared", "refs", "tracks", "done", "qa", "progress", "skill"}
+VALID_SCOPES = {"all", "shared", "refs", "tracks", "done", "qa", "progress", "skill", "history"}
 
 
 def parse_query_terms(query: str) -> list[str]:
@@ -78,6 +79,8 @@ def classify_file(rel_posix: str) -> tuple[str, str]:
             return (top, "skill")
         return (top, "other")
     sub = parts[1].lower()
+    if sub == "history":
+        return (top, "history")
     if sub == "tracks":
         if len(parts) >= 3 and parts[2].lower() == "_done":
             return (top, "done")
@@ -108,7 +111,8 @@ def iter_searchable_files(
         )
         cur = Path(dirpath)
         for fname in sorted(filenames):
-            if fname.startswith(".") or not fname.lower().endswith(".md"):
+            is_event = cur.name == "history" and re.fullmatch(r"\d{4}-\d{2}-\d{2}-[0-9a-f]{32}\.json", fname)
+            if fname.startswith(".") or not (fname.lower().endswith(".md") or is_event):
                 continue
             fpath = cur / fname
             if discover.is_broken_symlink(fpath):
@@ -416,7 +420,7 @@ def _parse_args(argv: list[str]) -> dict[str, object]:
         if arg in {"-h", "--help"}:
             print(
                 "Usage: search.py <query> [--root PATH] [--project NAME] "
-                "[--scope all|shared|refs|tracks|done|qa|progress|skill] [--regex] [--limit N] [--format card|json]"
+                "[--scope all|shared|refs|tracks|done|qa|history|progress|skill] [--regex] [--limit N] [--format card|json]"
             )
             raise SystemExit(0)
         if arg == "--regex":

@@ -11,6 +11,7 @@ param(
     [string]$Branch = "main",
     [string]$LocalSource = "",
     [switch]$DryRun,
+    [switch]$Rollback,
     [switch]$NoLink
 )
 
@@ -32,12 +33,19 @@ if ($DryRun) {
 $tmpRoot = $null
 $srcRoot = $null
 
-function Get-FileSha256 {
-    param([string]$Path)
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+$python = Get-Command python -ErrorAction SilentlyContinue
+$pyArgs = @()
+if (-not $python -or $python.Source -like "*\WindowsApps\*") {
+    $python = Get-Command py
+    $pyArgs += "-3"
 }
+$pyArgs += @("-B", "-X", "utf8", (Join-Path $HubRoot "hub-sync\upgrade.py"), "--root", $HubRoot)
+if ($DryRun) { $pyArgs += "--dry-run" }
 
 try {
+    if ($Rollback) {
+        $pyArgs += "--rollback"
+    } else {
     # 1. 获取上游源码目录（支持本地目录测试 / git 浅克隆 / HTTPS ZIP 降级下载）
     if (-not [string]::IsNullOrWhiteSpace($LocalSource)) {
         $srcRoot = (Resolve-Path -LiteralPath $LocalSource).Path
@@ -76,105 +84,11 @@ try {
         }
     }
 
-    # 2. 校验上游包完整性
-    if (-not (Test-Path -LiteralPath (Join-Path $srcRoot "AGENTS.md")) -or -not (Test-Path -LiteralPath (Join-Path $srcRoot "hub-sync\SKILL.md"))) {
-        throw "上游目录校验失败（缺少 AGENTS.md 或 hub-sync/SKILL.md），已终止更新以保护本地仓库。"
+        $pyArgs += @("--source", $srcRoot)
     }
-
-    # 3. 按安全规则增量同步（仅同步上游文件，物理保护个人课题、_shared/ 与已清理的 check_env.*）
-    $protectedTopFiles = @("check_env.ps1", "check_env.sh")
-    $protectedTopDirs = @(".git", "__pycache__")
-
-    $added = 0
-    $updated = 0
-    $unchanged = 0
-    $skipped = 0
-
-    $srcFiles = Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force
-    foreach ($file in $srcFiles) {
-        $rel = $file.FullName.Substring($srcRoot.Length).TrimStart("\", "/")
-        $relPosix = $rel -replace "\\", "/"
-        $parts = $relPosix -split "/"
-        $top = $parts[0]
-
-        # 排除 .git 与缓存目录
-        if ($protectedTopDirs -contains $top -or ($parts -contains ".git") -or ($parts -contains "__pycache__")) {
-            continue
-        }
-        # 绝不复活已清理的一次性自检脚本
-        if ($parts.Count -eq 1 -and ($protectedTopFiles -contains $top)) {
-            $skipped++
-            continue
-        }
-
-        $dstPath = Join-Path $HubRoot $rel
-
-        # 永久保护 _shared/（仅当本地尚无该文件且是 README.md 时初始化，已有则绝不覆盖）
-        if ($top -eq "_shared") {
-            if (Test-Path -LiteralPath $dstPath) {
-                $skipped++
-                continue
-            }
-            if ($relPosix -ne "_shared/README.md") {
-                $skipped++
-                continue
-            }
-        }
-
-        # 永久保护 _tools/pro/ 与 _tools/custom/（商业进阶包与个人/课题组自定义工具插槽，绝不覆盖；仅初始化缺失的 README.md）
-        if ($relPosix -like "_tools/pro/*" -or $relPosix -like "_tools/custom/*") {
-            if (Test-Path -LiteralPath $dstPath) {
-                $skipped++
-                continue
-            }
-            if ($relPosix -ne "_tools/pro/README.md" -and $relPosix -ne "_tools/custom/README.md") {
-                $skipped++
-                continue
-            }
-        }
-
-        # 双重护栏：如果本地同名顶级目录已有 PROGRESS.md（且不是 _template），说明是用户个人课题，绝不覆盖
-        if ($parts.Count -gt 1 -and $top -ne "_template") {
-            $localProgress = Join-Path (Join-Path $HubRoot $top) "PROGRESS.md"
-            if (Test-Path -LiteralPath $localProgress) {
-                Write-Host "  [保护跳过] 检测到个人课题目录 '$top'（含 PROGRESS.md），保留本地文件：$relPosix" -ForegroundColor Yellow
-                $skipped++
-                continue
-            }
-        }
-
-        if (-not (Test-Path -LiteralPath $dstPath)) {
-            if ($DryRun) {
-                Write-Host "  [将新增] $relPosix" -ForegroundColor Green
-            } else {
-                $dstDir = Split-Path -Parent $dstPath
-                if (-not (Test-Path -LiteralPath $dstDir)) {
-                    New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
-                }
-                Copy-Item -LiteralPath $file.FullName -Destination $dstPath -Force
-                Write-Host "  [已新增] $relPosix" -ForegroundColor Green
-            }
-            $added++
-        } else {
-            if ((Get-FileSha256 $file.FullName) -ne (Get-FileSha256 $dstPath)) {
-                if ($DryRun) {
-                    Write-Host "  [将更新] $relPosix" -ForegroundColor Cyan
-                } else {
-                    Copy-Item -LiteralPath $file.FullName -Destination $dstPath -Force
-                    Write-Host "  [已更新] $relPosix" -ForegroundColor Cyan
-                }
-                $updated++
-            } else {
-                $unchanged++
-            }
-        }
-    }
-
-    Write-Host "`n>>> 同步汇总：新增 $added 个 · 更新 $updated 个 · 无变化 $unchanged 个 · 保护跳过 $skipped 个" -ForegroundColor White
-    if ($DryRun) {
-        Write-Host "[预演结束] 未改动任何文件；确认无误后去掉 -DryRun 再次运行即可应用更新。" -ForegroundColor Magenta
-        exit 0
-    }
+    & $python.Source @pyArgs
+    if ($LASTEXITCODE -ne 0) { throw "升级或回滚未完成，请查看上面的事务日志。" }
+    if ($DryRun) { exit 0 }
 
     # 4. 自动重跑 link_skills.ps1，确保上游新增的通用技能与最新钩子即时挂载到所有 AI 客户端
     $linkScript = Join-Path $HubRoot "link_skills.ps1"
@@ -209,7 +123,7 @@ try {
         Write-Host "  确认旧目录内无你的私改文件后，可手动删除这些旧目录（避免与新版重复展示）。" -ForegroundColor DarkYellow
     }
 
-    Write-Host "`n✅ 框架升级完成！你的个人课题、_shared/ 与 _tools/pro|custom 均已完整保留。" -ForegroundColor Green
+    Write-Host "`n✅ 框架事务已处理。你的个人课题、_shared/ 与 _tools/pro|custom 均已完整保留。" -ForegroundColor Green
 }
 finally {
     if ($tmpRoot -and (Test-Path -LiteralPath $tmpRoot)) {

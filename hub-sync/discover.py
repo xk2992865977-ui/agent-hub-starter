@@ -920,7 +920,7 @@ def discover(root: Path, limit: int, cwd: str | Path | None = None) -> dict:
     # Sort projects: projects with active work first, then latest updated desc, then name asc
     output_projects.sort(
         key=lambda p: (
-            0 if (p["active_tracks"] > 0 or p["is_single_track"]) else 1,
+            0 if (p["active_tracks"] > 0 or (p["is_single_track"] and p["cards"][0]["state"] == "active")) else 1,
             -p["_latest_ts"],
             p["name"].lower(),
         )
@@ -946,18 +946,11 @@ def discover(root: Path, limit: int, cwd: str | Path | None = None) -> dict:
         for c in p["cards"]
         if c["kind"] == "track" and c["state"] == "active"
     ]
-    single_projects = [
-        {"project": p["name"], "track": None, "code": p["code"], "file": p["cards"][0]["file"], "state": p["cards"][0]["state"]}
-        for p in output_projects
-        if p["is_single_track"]
-    ]
-    auto_select = None
-    if len(output_projects) == 1 and len(active_targets) == 1:
-        auto_select = active_targets[0]
-    elif len(output_projects) == 1 and len(single_projects) == 1 and len(active_targets) == 0:
-        auto_select = single_projects[0]
-    elif len(active_targets) == 1 and len(single_projects) == 0:
-        auto_select = active_targets[0]
+    active_targets.extend(
+        {"project": p["name"], "track": None, "code": p["code"], "file": p["cards"][0]["file"], "state": "active"}
+        for p in output_projects if p["is_single_track"] and p["cards"][0]["state"] == "active"
+    )
+    auto_select = active_targets[0] if len(active_targets) == 1 else None
 
     return {
         "mode": "handoff",
@@ -971,6 +964,42 @@ def discover(root: Path, limit: int, cwd: str | Path | None = None) -> dict:
         "auto_select": auto_select,
         "warnings": warnings,
     }
+
+
+def route_handoff(result, query=None):
+    """One decision per discovery snapshot, shared by the CLI and hooks."""
+    decision = {"action": "SELECT_PROJECT", "target": None}
+    result["decision"] = decision
+    if not result["projects"]:
+        decision["action"] = "EMPTY"
+    elif query is None:
+        if result.get("auto_select"):
+            decision.update(action="LOCKED", target=result["auto_select"])
+    else:
+        hits = match_cards(result, query)
+        rank = min((hit["rank"] for hit in hits), default=None)
+        best = [hit for hit in hits if hit["rank"] == rank]
+        result.update(query=query, matches=hits, best_rank=rank, selected=best)
+        if not best:
+            decision["action"] = "NO_MATCH"
+        elif len({hit["project"] for hit in best}) == 1:
+            project = next(p for p in result["projects"] if p["name"] == best[0]["project"])
+            if not project["is_single_track"]:
+                decision["action"] = "SELECT_TRACK"
+            if len(best) == 1 and rank <= 2:
+                hit = best[0]
+                if not hit["track"] and not project["is_single_track"]:
+                    tracks = [c for c in project["cards"] if c["kind"] == "track"]
+                    active = [c for c in tracks if c["state"] == "active"]
+                    result["selected"] = [
+                        dict(hit, source="project_tracks", track=c["id"], file=c["file"],
+                             code=c["code"], state=c["state"]) for c in active or tracks]
+                    if len(active) != 1:
+                        return decision
+                    hit = result["selected"][0]
+                if hit["state"] == "active" or hit["source"] in {"id/alias", "code", "project_exact"} or normalize(query) == normalize(Path(hit["file"]).stem):
+                    decision.update(action="LOCKED", target=hit)
+    return decision
 
 
 def match_cards(result: dict, query: str) -> list[dict]:
@@ -1069,7 +1098,7 @@ def match_cards(result: dict, query: str) -> list[dict]:
                     "rank": 1,
                     "source": "project_exact",
                     "track": None,
-                    "state": "active" if (project["active_tracks"] > 0 or project["is_single_track"]) else "completed",
+                    "state": project["cards"][0]["state"] if project["is_single_track"] else ("active" if project["active_tracks"] else "completed"),
                     "file": project["cards"][0]["file"],
                 }
             )
@@ -1080,7 +1109,7 @@ def match_cards(result: dict, query: str) -> list[dict]:
                     "rank": 2,
                     "source": "project_substring",
                     "track": None,
-                    "state": "active" if (project["active_tracks"] > 0 or project["is_single_track"]) else "completed",
+                    "state": project["cards"][0]["state"] if project["is_single_track"] else ("active" if project["active_tracks"] else "completed"),
                     "file": project["cards"][0]["file"],
                 }
             )
@@ -1700,14 +1729,14 @@ def render_tree(result: dict) -> str:
         best_rank = result.get("best_rank")
         if not selected:
             lines.append(f"关键词 `{result['query']}` 零命中，请回复数字或支线代号选择要接力的课题与支线。")
-        elif len(selected) == 1 and best_rank is not None and best_rank <= 2:
+        elif len(selected) == 1 and best_rank is not None and best_rank <= 2 and result.get("decision", {}).get("action", "LOCKED") == "LOCKED":
             hit = selected[0]
             target = hit["track"] or f"课题 {hit['project']}"
             lines.append(
                 f"关键词 `{result['query']}` 唯一命中：`{target}`（来源：{hit['source']}，状态：{STATE_LABELS.get(hit['state'], hit['state'])}，路径：`{hit['file']}`）"
             )
         else:
-            tag = "仅低置信度正文提示" if best_rank == 3 else "存在多命中，请确认"
+            tag = "仅低置信度正文提示" if best_rank == 3 else ("请明确选择" if len(selected) == 1 else "存在多命中，请确认")
             lines.append(f"关键词 `{result['query']}` {tag}：")
             for hit in selected:
                 target = hit["track"] or f"课题 {hit['project']}"
@@ -1806,18 +1835,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         else:
             result = discover(root, limit, cwd=opts["cwd"])
-            if opts["query"] is not None:
-                query = str(opts["query"])
-                result["query"] = query
-                matches = match_cards(result, query)
-                result["matches"] = matches
-                best_rank = min((item["rank"] for item in matches), default=None)
-                result["best_rank"] = best_rank
-                result["selected"] = (
-                    [item for item in matches if item["rank"] == best_rank]
-                    if best_rank is not None
-                    else []
-                )
+            route_handoff(result, opts["query"])
         result["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 2)
         if opts["format"] in {"tree", "card"}:
             print(render_tree(result))

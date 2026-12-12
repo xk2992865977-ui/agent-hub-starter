@@ -722,8 +722,8 @@ def handle_payload(payload: dict) -> dict:
                 f"（最新修改时间 `{drift_time}`）。执行「存档」前请务必：\n"
                 "1. 立即重新 `read_file` 读取最新文件，切勿依据旧上下文覆盖；\n"
                 "2. 保留并合并前序并行会话已写入的进展、待办与 `summary`；\n"
-                "3. 严禁 `write_file(Overwrite=True)` 整文件覆盖；优先窄范围 `edit_file` + `check.py --rev` + "
-                "`check.py --touch --expect-rev <rev>`（跨进程文件锁 + 并发冲突拦截）。"
+                "3. 严禁 `write_file(Overwrite=True)` 整文件覆盖；正文禁止直接编辑，先用 `check.py --rev CARD --include-body` 读取同一版本，再用 "
+                "`check.py --touch CARD --expect-rev <rev> --patch edits.json`（跨进程文件锁 + 并发冲突拦截）。"
             )
             return _wrap_context(client, msg)
         return {}
@@ -840,59 +840,12 @@ def handle_payload(payload: dict) -> dict:
             res = discover.discover(root, 4096, cwd=cwd)
             root_posix = res["root"]
 
-            if res["project_count"] == 0:
-                card = discover.render_tree(res)
-                return _card_response(client, card, _build_mapping_lines(res, root_posix))
-
-            if query is not None:
-                res["query"] = query
-                matches = discover.match_cards(res, query)
-                res["matches"] = matches
-                best_rank = min((item["rank"] for item in matches), default=None)
-                res["best_rank"] = best_rank
-                selected = [item for item in matches if item["rank"] == best_rank] if best_rank is not None else []
-                res["selected"] = selected
-
-                if len(selected) == 1 and best_rank is not None and best_rank <= 2:
-                    hit = dict(selected[0])
-                    if hit.get("track") is None:
-                        proj_obj = next((p for p in res["projects"] if p["name"] == hit["project"]), None)
-                        if proj_obj and not proj_obj["is_single_track"]:
-                            active_tracks = [c for c in proj_obj["cards"] if c["kind"] == "track" and c["state"] == "active"]
-                            if len(active_tracks) == 1:
-                                hit["track"] = active_tracks[0]["id"]
-                                hit["file"] = active_tracks[0]["file"]
-                            elif len(active_tracks) > 1:
-                                res["selected"] = [
-                                    {
-                                        "project": proj_obj["name"],
-                                        "rank": 0,
-                                        "source": "project_tracks",
-                                        "track": c["id"],
-                                        "state": c["state"],
-                                        "file": c["file"],
-                                    }
-                                    for c in active_tracks
-                                ]
-                                card = discover.render_tree(res)
-                                return _card_response(client, card, _build_mapping_lines(res, root_posix))
-                    return _wrap_context(
-                        client,
-                        _build_locked_context(hit, root_posix, query, _proj_rec_tools(hit["project"])),
-                    )
-
-                card = discover.render_tree(res)
-                return _card_response(client, card, _build_mapping_lines(res, root_posix))
-
-            if res.get("auto_select"):
-                auto_hit = res["auto_select"]
-                return _wrap_context(
-                    client,
-                    _build_locked_context(auto_hit, root_posix, None, _proj_rec_tools(auto_hit["project"])),
-                )
-
-            card = discover.render_tree(res)
-            return _card_response(client, card, _build_mapping_lines(res, root_posix))
+            decision = discover.route_handoff(res, query)
+            if decision["action"] == "LOCKED":
+                hit = decision["target"]
+                return _wrap_context(client, _build_locked_context(
+                    hit, root_posix, query, _proj_rec_tools(hit["project"])))
+            return _card_response(client, discover.render_tree(res), _build_mapping_lines(res, root_posix))
         except Exception as exc:
             err_md = f"> ⚠️ **hub-sync 接力扫描失败**\n> \n> `{exc}`"
             return _card_response(client, err_md, f"hub-sync 钩子报错：{exc}")

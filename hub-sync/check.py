@@ -17,6 +17,7 @@ Exit codes:
 """
 from __future__ import annotations
 
+import uuid
 import hashlib
 import json
 import os
@@ -44,7 +45,6 @@ RECENT_HEADER_RE = re.compile(r"^(##\s+最近一次会话记录\s*)$", re.MULTIL
 NEXT_H2_RE = re.compile(r"^##\s+", re.MULTILINE)
 PLACEHOLDER_RE = re.compile(r"<[^<>]+>|xxx", re.IGNORECASE)
 
-LOCK_STALE_SECONDS = 30.0
 DEFAULT_LOCK_TIMEOUT = 8.0
 DEFAULT_MERGE_WINDOW_HOURS = 6.0
 
@@ -58,136 +58,52 @@ def compute_rev(raw: bytes) -> str:
     return hashlib.sha256(_normalize_lf(raw)).hexdigest()[:16]
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        try:
-            import ctypes
-
-            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            STILL_ACTIVE = 259
-            kernel32 = ctypes.windll.kernel32
-            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
-            if not handle:
-                # Error 5 (ACCESS_DENIED) means process exists; Error 87 means invalid/dead PID
-                return kernel32.GetLastError() == 5
-            try:
-                code = ctypes.c_ulong()
-                if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                    return code.value == STILL_ACTIVE
-                return True
-            finally:
-                kernel32.CloseHandle(handle)
-        except Exception:
-            return True
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
 class FileLock:
-    """Cross-platform advisory exclusive lock stored strictly outside agent-hub (OS temp dir)."""
+    """Kernel lock. Never unlink the inode while another process can open it."""
 
-    def __init__(self, target_real: Path, timeout: float = DEFAULT_LOCK_TIMEOUT, stale_sec: float = LOCK_STALE_SECONDS) -> None:
-        self.target_real = target_real
-        self.timeout = max(0.2, timeout)
-        self.stale_sec = max(2.0, stale_sec)
-        lock_dir = Path(tempfile.gettempdir()) / "agent-hub-locks"
-        lock_dir.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256(str(target_real).lower().encode("utf-8")).hexdigest()[:24]
-        self.lock_path = lock_dir / f"{digest}.lock"
-        self.token = f"{os.getpid()}-{time.time_ns()}-{random.randint(1000, 9999)}"
-        self._acquired = False
+    def __init__(self, target_real: Path, timeout: float = DEFAULT_LOCK_TIMEOUT, stale_sec=None):
+        folder = Path(tempfile.gettempdir()) / "agent-hub-locks"
+        folder.mkdir(exist_ok=True)
+        key = hashlib.sha256(os.path.normcase(str(target_real.resolve())).encode()).hexdigest()
+        self.lock_path = folder / (key + ".guard")
+        self.timeout = timeout
+        self._file = None
 
-    def _is_stale(self) -> bool:
+    def acquire(self):
+        if self._file is not None:
+            raise RuntimeError("重复获取同一个锁")
+        end = time.monotonic() + self.timeout
+        stream = self.lock_path.open("a+b")
         try:
-            st = self.lock_path.stat()
-            age = time.time() - st.st_mtime
-            # Fast path: never open the lock file during normal sub-second contention
-            # (prevents Windows NTFS PermissionError when holder unlinks the lock).
-            if age < 1.0:
-                return False
-            if age > self.stale_sec:
-                return True
-            raw = self.lock_path.read_text(encoding="utf-8", errors="replace").strip()
-            if raw:
-                info = json.loads(raw)
-                pid = int(info.get("pid", 0))
-                if pid and not _pid_alive(pid):
-                    return True
-        except FileNotFoundError:
-            return False
-        except Exception:
-            try:
-                return (time.time() - self.lock_path.stat().st_mtime) > 2.0
-            except OSError:
-                return False
-        return False
-
-    def acquire(self) -> None:
-        deadline = time.monotonic() + self.timeout
-        payload = json.dumps(
-            {"pid": os.getpid(), "token": self.token, "ts": time.time(), "target": str(self.target_real)},
-            ensure_ascii=False,
-        ).encode("utf-8")
-
-        while True:
-            try:
-                fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            while True:
                 try:
-                    os.write(fd, payload)
-                finally:
-                    os.close(fd)
-                self._acquired = True
-                return
-            except (FileExistsError, PermissionError) as exc:
-                # On Windows NTFS, opening a lockfile during the 1-2ms DELETE_PENDING window
-                # right after another holder unlinks it raises PermissionError (EACCES).
-                if isinstance(exc, FileExistsError) and self._is_stale():
-                    try:
-                        self.lock_path.unlink()
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        pass
-                    continue
-                if time.monotonic() >= deadline:
-                    if isinstance(exc, PermissionError) and not self.lock_path.exists():
-                        raise
-                    raise TimeoutError(
-                        f"等待文件锁超时（{self.timeout:.1f}s）：另一会话可能正在写入 {self.target_real.name}"
-                    ) from exc
-                time.sleep(random.uniform(0.015, 0.045))
+                    stream.seek(0)
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._file = stream
+                    return
+                except (BlockingIOError, PermissionError) as exc:
+                    if time.monotonic() >= end:
+                        raise TimeoutError("等待写锁超时") from exc
+                    time.sleep(random.uniform(.01, .04))
+        except BaseException:
+            stream.close()
+            raise
 
-    def release(self) -> None:
-        if not self._acquired:
-            return
-        self._acquired = False
-        for attempt in range(12):
-            try:
-                raw = self.lock_path.read_text(encoding="utf-8", errors="replace")
-                if self.token in raw:
-                    self.lock_path.unlink()
-                return
-            except FileNotFoundError:
-                return
-            except PermissionError:
-                time.sleep(0.015 * (attempt + 1))
-            except OSError:
-                return
+    def release(self):
+        if self._file is not None:
+            self._file.close()
+            self._file = None
 
-    def __enter__(self) -> "FileLock":
+    def __enter__(self):
         self.acquire()
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(self, *args):
         self.release()
 
 
@@ -256,9 +172,9 @@ def _extract_recent_section(text: str) -> str:
     return text[m.start() : end].strip()
 
 
-def inspect_card(target_real: Path, root_real: Path) -> dict:
+def inspect_card(target_real: Path, root_real: Path, include_body=False) -> dict:
     raw = target_real.read_bytes()
-    text = raw.decode("utf-8", errors="replace")
+    text = raw.decode("utf-8-sig", errors="replace")
     meta = discover.frontmatter(text)
     st = target_real.stat()
     mtime_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
@@ -275,6 +191,7 @@ def inspect_card(target_real: Path, root_real: Path) -> dict:
         "updated_at": str(meta.get("updated_at", "")),
         "summary": str(meta.get("summary", "")),
         "recent_log": _extract_recent_section(text),
+        **({"body": text} if include_body else {}),
     }
 
 
@@ -361,10 +278,15 @@ def update_frontmatter_text(
 
     seen_keys: set[str] = set()
     new_lines: list[str] = []
+    replacing_block = False
     for line in fm_lines:
-        if ":" in line and not line.lstrip().startswith("#"):
+        if replacing_block and (not line.strip() or line.startswith((" ", "\t"))):
+            continue
+        replacing_block = False
+        if ":" in line and not line.startswith((" ", "\t", "#")):
             k = line.split(":", 1)[0].strip()
             if k in updates:
+                replacing_block = line.split(":", 1)[1].strip() in {">", ">-", "|", "|-"}
                 new_lines.append(f"{k}: {updates[k]}")
                 seen_keys.add(k)
                 continue
@@ -448,7 +370,7 @@ def update_recent_session_log(
     parallel_lines: list[str] = list(existing["parallel"])  # type: ignore[arg-type]
 
     should_preserve = preserve_recent
-    if not should_preserve and old_date and old_done:
+    if not should_preserve and old_date and (old_done or old_next):
         old_parsed = discover.parse_timestamp(old_date)
         if old_parsed is not None:
             delta_hours = abs(now_ts - old_parsed[0]) / 3600.0
@@ -459,9 +381,12 @@ def update_recent_session_log(
     new_next = re.sub(r"[\r\n]+", " ", next_step).strip() if next_step is not None else old_next
 
     merged_parallel = False
-    if should_preserve and old_done and done is not None and old_done != new_done:
+    if should_preserve and old_next and new_next != old_next:
+        if preserve_recent:
+            new_next = old_next + ("；" + new_next if new_next and new_next not in old_next.split("；") else "")
+    if should_preserve and (old_done or old_next) and (old_done != new_done or old_next != new_next):
         tag = old_date or "前序"
-        entry = f"* **并行会话（{tag}）**：{old_done}"
+        entry = f"* **并行会话（{tag}）**：{old_done}" + (f"（待办：{old_next}）" if old_next else "")
         if entry not in parallel_lines:
             parallel_lines.insert(0, entry)
         parallel_lines = parallel_lines[:5]
@@ -491,6 +416,76 @@ def update_recent_session_log(
     return text + sep + new_block, merged_parallel
 
 
+def patch_body(text, edits):
+    """Exact, non-overlapping replacements in the original Markdown body."""
+    fm = re.match(r"\ufeff?---[ \t]*\n.*?\n---[ \t]*(?:\n|$)", text, re.S)
+    if not fm or not isinstance(edits, list) or not edits:
+        raise ValueError("正文补丁需要有效的 frontmatter 和非空数组")
+    marker = RECENT_HEADER_RE.search(text, fm.end())
+    end = marker.start() if marker else len(text)
+    body = text[fm.end():end]
+    spans = []
+    for item in edits:
+        if not isinstance(item, dict) or set(item) != {"old", "new"} or not all(isinstance(v, str) for v in item.values()):
+            raise ValueError("每项必须包含 old 和 new 字符串")
+        old, new = (item[k].replace("\r\n", "\n") for k in ("old", "new"))
+        start = body.find(old)
+        if not old or start < 0 or body.find(old, start + 1) >= 0:
+            raise ValueError("正文匹配缺失或不唯一")
+        spans.append((start, start + len(old), new))
+    boundary = len(body)
+    for start, stop, new in sorted(spans, reverse=True):
+        if stop > boundary:
+            raise ValueError("正文修改范围重叠")
+        body = body[:start] + new + body[stop:]
+        boundary = start
+    if RECENT_HEADER_RE.search(body) or (marker and body and not body.endswith("\n")):
+        raise ValueError("不能改变会话章节边界")
+    return text[:fm.end()] + body + text[end:]
+
+
+def history_pending(target, root):
+    rel = target.relative_to(root)
+    if len(rel.parts) < 2:
+        raise ValueError("存档目标必须位于课题内")
+    directory = root / rel.parts[0] / "history"
+    if directory.resolve() != directory:
+        raise ValueError("history 必须是课题内的真实目录")
+    key = hashlib.sha256(rel.as_posix().encode()).hexdigest()[:20]
+    return directory / ("." + key + ".pending")
+
+
+def recover_history(target, root):
+    pending = history_pending(target, root)
+    if not pending.exists():
+        return
+    event = json.loads(pending.read_text(encoding="utf-8"))
+    rev = compute_rev(target.read_bytes())
+    if rev == event["after"]:
+        path = pending.parent / (datetime.now().strftime("%Y-%m-%d") + "-" + uuid.uuid4().hex + ".json")
+        pending.rename(path)
+        return path.relative_to(root).as_posix()
+    if rev == event["before"]:
+        pending.unlink()
+        return
+    raise RuntimeError("存在未完成的历史记录且卡片又已变化，请核对 " + str(pending))
+
+
+def write_with_history(target, root, event, data):
+    pending = history_pending(target, root)
+    pending.parent.mkdir(exist_ok=True)
+    atomic_write_bytes(pending, json.dumps(event, ensure_ascii=False, indent=2).encode())
+    if compute_rev(target.read_bytes()) != event["before"]:
+        pending.unlink()
+        raise RuntimeError("检测到锁外修改，请重新读取卡片")
+    atomic_write_bytes(target, data)
+    try:
+        return recover_history(target, root)
+    except (OSError, RuntimeError):
+        # Card committed. Do not encourage retry of an already committed edit.
+        return pending.relative_to(root).as_posix()
+
+
 def touch_card(
     target_real: Path,
     root_real: Path,
@@ -506,6 +501,8 @@ def touch_card(
     preserve_recent: bool = False,
     create_frontmatter: bool = False,
     lock_timeout: float = DEFAULT_LOCK_TIMEOUT,
+    patch=None,
+    session=None,
 ) -> tuple[int, dict]:
     """Lock-protected, atomic, CAS-checked card updater."""
     ts_str = updated_at
@@ -515,13 +512,14 @@ def touch_card(
         raise ValueError(f"无法解析的时间戳格式: {ts_str}（请使用 YYYY-MM-DD HH:MM）")
 
     with FileLock(target_real, timeout=lock_timeout):
+        recover_history(target_real, root_real)
         raw = target_real.read_bytes()
         current_rev = compute_rev(raw)
         has_crlf = b"\r\n" in raw
-        text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n")
 
         conflict_detected = bool(expect_rev and expect_rev != current_rev)
-        if conflict_detected and on_conflict == "fail":
+        if conflict_detected and (on_conflict != "merge" or status is not None or patch is not None):
             info = inspect_card(target_real, root_real)
             return 3, {
                 "ok": False,
@@ -535,10 +533,15 @@ def touch_card(
                 "message": (
                     "检测到另一并行会话已更新本进度卡，已拦截覆盖！"
                     "请先重读最新文件并合并两边的进展与 summary，再使用 current_rev 重试"
-                    "（或使用 --on-conflict merge 自动安全追加合并）。"
+                    "。正文与状态变更不允许自动合并。"
                 ),
             }
 
+        original = text
+        if patch is not None:
+            if not expect_rev:
+                raise ValueError("正文修改必须指定 --expect-rev")
+            text = patch_body(text, patch)
         eff_summary_mode = "append" if (conflict_detected and on_conflict == "merge") else summary_mode
         eff_preserve_recent = preserve_recent or (conflict_detected and on_conflict == "merge")
 
@@ -551,6 +554,8 @@ def touch_card(
             summary_mode=eff_summary_mode,
             create_if_missing=create_frontmatter,
         )
+        if fm_info["frontmatter_updated"] == "false" and (status is not None or summary is not None):
+            raise ValueError("卡片缺少有效 frontmatter，请核对后使用 --create-frontmatter")
         updated_text, merged_parallel = update_recent_session_log(
             updated_text,
             updated_at=ts_str,
@@ -560,9 +565,16 @@ def touch_card(
         )
 
         out_text = updated_text.replace("\n", "\r\n") if has_crlf else updated_text
-        out_bytes = out_text.encode("utf-8")
-        atomic_write_bytes(target_real, out_bytes)
+        out_bytes = out_text.encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8")
         new_rev = compute_rev(out_bytes)
+        event = {"session": session or uuid.uuid4().hex, "time": ts_str,
+                 "card": target_real.relative_to(root_real).as_posix(),
+                 "before": current_rev, "after": new_rev, "summary": summary,
+                 "done": done, "next": next_step, "status": status, "patch": patch,
+                 "previous_log": _extract_recent_section(original),
+                 "previous_summary": discover.frontmatter(original).get("summary", "")}
+        history = write_with_history(target_real, root_real, event, out_bytes)
+
 
         return 0, {
             "ok": True,
@@ -571,6 +583,8 @@ def touch_card(
             "merged_parallel_log": merged_parallel,
             "file": target_real.relative_to(root_real).as_posix(),
             "previous_rev": current_rev,
+            "history": history,
+            "history_pending": bool(history and history.endswith(".pending")),
             "rev": new_rev,
             "updated_at": fm_info["updated_at"],
             "status": fm_info["status"],
@@ -941,11 +955,11 @@ def _parse_args(argv: list[str]) -> dict[str, object]:
             print(
                 "Usage:\n"
                 "  check.py --check [--target FILE] [--strict] [--no-scripts] [--format card|json]\n"
-                "  check.py --rev FILE [--format json|text]\n"
-                "  check.py --touch FILE [--expect-rev HASH] [--on-conflict fail|merge]\n"
+                "  check.py --rev FILE [--include-body] [--format json|text]\n"
+                "  check.py --touch FILE --expect-rev HASH [--on-conflict fail|merge]\n"
                 "           [--status active|paused|done|blocked] [--summary TEXT] [--summary-mode replace|append]\n"
                 "           [--updated-at 'YYYY-MM-DD HH:MM'|now] [--done TEXT] [--next TEXT]\n"
-                "           [--preserve-recent] [--create-frontmatter] [--lock-timeout SEC] [--format json|card]"
+                "           [--patch JSON_FILE] [--session ID] [--preserve-recent] [--create-frontmatter] [--lock-timeout SEC] [--format json|card]"
             )
             raise SystemExit(0)
         if arg == "--check":
@@ -959,7 +973,7 @@ def _parse_args(argv: list[str]) -> dict[str, object]:
             if arg in {"--rev", "--touch"} and opts["format"] == "card":
                 opts["format"] = "json"
             i += 2
-        elif arg in {"--preserve-recent", "--create-frontmatter", "--strict", "--no-scripts"}:
+        elif arg in {"--include-body", "--preserve-recent", "--create-frontmatter", "--strict", "--no-scripts"}:
             opts[arg[2:].replace("-", "_")] = True
             i += 1
         elif arg in {
@@ -969,6 +983,8 @@ def _parse_args(argv: list[str]) -> dict[str, object]:
             "--on-conflict",
             "--status",
             "--summary",
+            "--patch",
+            "--session",
             "--summary-mode",
             "--updated-at",
             "--done",
@@ -1017,7 +1033,7 @@ def main(argv: list[str] | None = None) -> int:
         mode = opts["mode"]
         if mode == "rev":
             target_real = resolve_target(str(opts["target"]), root_real)
-            info = inspect_card(target_real, root_real)
+            info = inspect_card(target_real, root_real, include_body=opts.get("include_body", False))
             if opts["format"] == "text":
                 print(f"{info['rev']}  {info['file']}  (updated_at={info['updated_at'] or info['mtime']})")
             else:
@@ -1025,6 +1041,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if mode == "touch":
+            if not opts["expect_rev"]:
+                raise ValueError("请先通过 --rev CARD --include-body 获取卡片与指纹，再指定 --expect-rev")
             target_real = resolve_target(str(opts["target"]), root_real)
             code, res = touch_card(
                 target_real,
@@ -1040,11 +1058,15 @@ def main(argv: list[str] | None = None) -> int:
                 preserve_recent=bool(opts["preserve_recent"]),
                 create_frontmatter=bool(opts["create_frontmatter"]),
                 lock_timeout=float(opts["lock_timeout"]),
+                patch=json.loads(Path(opts["patch"]).read_text(encoding="utf-8-sig")) if opts.get("patch") else None,
+                session=opts.get("session"),
             )
             if opts["format"] == "card":
                 if res.get("conflict"):
                     print(f"⚠️ **并发存档冲突**：`{res['file']}` 已被另一会话更新（当前 rev `{res['current_rev']}`，时间 `{res['current_updated_at']}`）。\n{res['message']}")
                 else:
+                    if res.get("history_pending"):
+                        print("历史记录待下次存档自动恢复：" + res["history"])
                     merged_tag = "（已合并并发进展）" if res.get("merged_concurrent") or res.get("merged_parallel_log") else ""
                     print(f"✅ 已原子更新 `{res['file']}`{merged_tag}（rev `{res['rev']}` · `updated_at={res['updated_at']}`）")
             else:
