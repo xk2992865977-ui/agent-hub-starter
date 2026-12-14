@@ -209,7 +209,7 @@ class WrapperTests(unittest.TestCase):
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
                "-File", str(self.hub / "update_hub.ps1"), *args]
         return subprocess.run(cmd, cwd=self.hub, env=env or self._clean_env(),
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=30)
 
     def _run_sh(self, args, env=None):
         bash = self._find_bash()
@@ -224,7 +224,7 @@ class WrapperTests(unittest.TestCase):
             run_env["PATH"] = run_env["PATH"] + os.pathsep + os.pathsep.join(str(p) for p in extra)
         cmd = [bash, str(self.hub / "update_hub.sh"), *args]
         return subprocess.run(cmd, cwd=self.hub, env=run_env,
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=30)
 
     @unittest.skipUnless(os.name == "nt", "PowerShell wrapper tests run on Windows")
     def test_ps1_local_zip_source(self):

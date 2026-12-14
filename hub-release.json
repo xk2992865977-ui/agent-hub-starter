@@ -41,10 +41,10 @@
     "hub-sync/hook.py": "a59656bfbd77ca2bc06547ce60914dad847ce0ea087601839759207820a1cd49",
     "hub-sync/search.py": "5226c1e7178275e724b6c069651087a8b517f2923662bbf05e32675a606fdc31",
     "hub-sync/test_check_search.py": "c5fcad7d1de6d5f89da4633ba5c44e224c2baf4238af6a78761161431812c4a0",
-    "hub-sync/test_discover.py": "4182343bd58858e5142a4db60774c4812c692e8c5936e0e26b321b103339171e",
+    "hub-sync/test_discover.py": "159bfcbb8b08e5acd09b1f3598b282b68444ceeb357341406ac45d91f7f65dc6",
     "hub-sync/test_hook.py": "77cf94c6075f4a336cdb6cf049af76e84533fcdb856779df2fa23ef41b167798",
     "hub-sync/test_transactions.py": "bdda30f4f4f867d5c793590a4a8c6aac78b0706d1beeb8e18e5832de29d6bedf",
-    "hub-sync/test_upgrade.py": "d61f8de1bf462fb7391aabc6f09a5318599fd0721d857c01926efc7c3d29695e",
+    "hub-sync/test_upgrade.py": "91c20f21524d86ba900bdba7a8b1b4d0e851ec99c3aeb2eb33232f2acc50218f",
     "hub-sync/upgrade.py": "4ad244af2e45aab162c709bb8a8329274ac5f6c2ade8fa68c55c3bd74a2fce66",
     "link_skills.ps1": "d4b58ec987f44c42f0300f24b75e6041ac68049cfa0ab45ec525eba188582fe5",
     "link_skills.sh": "8456d5c55b99b4594d9d9cc116a0ce1e68c25168e5efc8bdc2764821505f62ea",
@@ -54,5 +54,5 @@
     "update_hub.ps1": "c7f107e6700ca02b2c189c85b37318f519dd17b23e16c37bf71c9ba4c39460e3",
     "update_hub.sh": "11b6cc1f099a011c00d398bb6a4ba358466100a93f81294139a87cc1dca7afad"
   },
-  "version": "1.2.3"
+  "version": "1.2.4"
 }

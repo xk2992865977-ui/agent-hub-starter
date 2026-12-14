@@ -37,7 +37,6 @@ def create_dir_link(link_path: Path, target_path: Path) -> bool:
             proc = subprocess.run(
                 ["cmd", "/c", "mklink", "/J", str(link_path), str(target_path)],
                 capture_output=True,
-                text=True,
                 check=False,
             )
             return proc.returncode == 0
