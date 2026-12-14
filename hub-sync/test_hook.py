@@ -351,9 +351,11 @@ class UnifiedToolRouterTests(unittest.TestCase):
     def test_no_tool_dispatch_from_attachment_or_mention(self):
         files = "# Files mentioned by the user:\n工具，泛读.pdf\n<USER_REQUEST>工具，泛读</USER_REQUEST>\n"
         for text in (files, files + "## My request:\n检查", "工具，", "怎么使用工具，泛读？",
-                     "请解释 <USER_REQUEST>工具，泛读</USER_REQUEST>", "工具使用说明",
+                     "请解释 <USER_REQUEST>工具，泛读</USER_REQUEST>",
                      files + "## My request:\n检查\n## My request:\n工具，泛读"):
             self.assertIsNone(hook._parse_user_trigger(text), text)
+        with mock.patch.dict(os.environ, {"HUB_SYNC_REMIND": "0"}, clear=False):
+            self.assertEqual(hook.handle_payload({"hook_event_name": "UserPromptSubmit", "prompt": "工具使用说明"}), {})
 
     def test_discover_match_check_and_dual_protocol_tool_hook(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -521,6 +523,47 @@ class UnifiedToolRouterTests(unittest.TestCase):
                 self.assertIn(f"{parent_posix}/<workspace>/", msg)
                 self.assertIn("真实创建外置数据/工程目录", msg)
                 self.assertIn("无需重跑 `link_skills`", msg)
+
+    def test_tight_no_separator_tool_and_handoff_commands(self) -> None:
+        real_root = Path(__file__).resolve().parent.parent
+        with mock.patch.object(hook, "_resolve_root_safe", return_value=(real_root, discover)):
+            attached = "# Files mentioned by the user:\n\n2020-PNAS.pdf\n## My request:\n工具泛读"
+            for prompt in ("工具泛读", attached):
+                for payload in (
+                    {"invocationNum": 0, "lastUserInput": f"<USER_REQUEST>{prompt}</USER_REQUEST>"},
+                    {"hook_event_name": "UserPromptSubmit", "prompt": prompt},
+                ):
+                    result = hook.handle_payload(payload)
+                    msg = (
+                        result["hookSpecificOutput"]["additionalContext"]
+                        if "prompt" in payload
+                        else result["injectSteps"][0]["systemMessage"]["systemMessage"]
+                    )
+                    self.assertIn("工具路由已锁定", msg)
+                    self.assertIn("paper-reading", msg)
+
+            for cmd, expected_token in (
+                ("用泛读", "paper-reading"),
+                ("工具测序", "sequencing-order"),
+                ("工具2b", "`2b`"),
+                ("工具泛读，关注图2", "用户附带任务：`关注图2`"),
+            ):
+                res = hook.handle_payload({"hook_event_name": "UserPromptSubmit", "prompt": cmd})
+                ctx = res["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("工具路由已锁定", ctx, cmd)
+                self.assertIn(expected_token, ctx, cmd)
+
+            self.assertEqual(hook._parse_user_trigger("接力1a"), ("handoff", "1a"))
+            self.assertEqual(hook._parse_user_trigger("接力2"), ("handoff", "2"))
+            self.assertIsNone(hook._parse_user_trigger("接力赛跑"))
+
+            with mock.patch.dict(os.environ, {"HUB_SYNC_REMIND": "0"}, clear=False):
+                for non_cmd in ("工具使用说明", "工具箱怎么用", "用这个方法跑模拟", "toolbox"):
+                    self.assertEqual(
+                        hook.handle_payload({"hook_event_name": "UserPromptSubmit", "prompt": non_cmd}),
+                        {},
+                        non_cmd,
+                    )
 
 
 if __name__ == "__main__":

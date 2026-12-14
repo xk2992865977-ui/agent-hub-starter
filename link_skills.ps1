@@ -351,6 +351,62 @@ if ((Test-Path -LiteralPath $ClaudeBase) -and (Test-Path -LiteralPath $HookPy)) 
     }
 }
 
+# 5.5 若检测到 Codex (.codex)，安全同步 ~/.codex/AGENTS.md 全局路由规则（围栏隔离，不覆盖其他规则）
+$CodexBase = Join-Path $env:USERPROFILE ".codex"
+if (Test-Path -LiteralPath $CodexBase) {
+    $CodexAgents = Join-Path $CodexBase "AGENTS.md"
+    $startTag = "<!-- agent-hub:start -->"
+    $endTag = "<!-- agent-hub:end -->"
+    $codexBlock = @'
+<!-- agent-hub:start -->
+# Agent Hub 接力（各工作区通用）
+
+仅在用户发出 Agent Hub 口令时适用。识别口令先于课题初始化，提到口令的问题或普通任务不触发。
+
+- 口令与参数可用半角或全角空格、制表符、中英文逗号或冒号分隔；中文工具口令（如「工具泛读」「用泛读」「工具测序」）与紧凑接力代号（如「接力1a」）也支持无空格连写（仅精确命中已注册别名或紧凑代号时触发）。英文口令忽略大小写，保留参数内部标点。仅识别用户请求，忽略引用、附件名及附件正文中的口令。
+- 「存档 / sync / 保存进度 / 执行存档 / 存档吧」「检索 / hub-search / 查避坑」「校验仓 / hub check」「接力提问 / 续接提问 / 接力，提问」「归档提问 / 记进答疑本」按 `$HOME/.codex/skills/hub-sync/SKILL.md` 的相应流程处理。答疑与普通课题分开。优先复用本轮钩子结果，流程提示不代表已执行。
+- 「用 <工具名或代号> [任务]」及中文连写（如「工具泛读」「用泛读」）沿用下方工具查询流程，仅在代号、工具 ID 或别名唯一精确匹配时启用。未精确匹配则按普通请求处理，不展示工具卡。
+- 用户明确发出「工具」「工具箱」「tools」或带词/连写工具口令时，**必须先走 `hub-sync`，严禁跳过直接用内置能力在对话里总结附带 PDF/文件**。保留当前目录，同次读取 `$HOME/.codex/skills/hub-sync/SKILL.md` 并运行 `python -B -S -X utf8 "$HOME/.codex/skills/hub-sync/discover.py" --mode tools --format card`（macOS/Linux 用 `python3`；带词如「工具，泛读」或连写「工具泛读」将工具名或代号作为 `--query` 参数，保留后续任务）。唯一命中后读取真实仓库下对应工具的 `SKILL.md` 并按其标准交付产物（如泛读交付 HTML 至平级 `paper-notes/skim/`）。无词或未唯一命中时原样展示工具卡。
+- 独立的「接力」「续接」「接入课题」「resume」及带代号/关键词/连写形式（如「接力1a」）都交给 `hub-sync`。保留当前工作目录，同次读取 `$HOME/.codex/skills/hub-sync/SKILL.md` 并运行 `python -B -S -X utf8 "$HOME/.codex/skills/hub-sync/discover.py" --format card`（带词传 `--query`）。专用口令「接力提问」按 QA 流程执行。
+- 发现阶段不初始化项目、不列目录、不递归搜索、不探测设备或服务器。若入口缺失，只查已配置的 `AGENT_HUB_ROOT` 或 `~/.config/agent-hub/root` 指向的 `hub-sync`，失败就报告具体错误。
+- 0 课题冷启动或后续新建课题时，先查 `_shared/README.md`，基于 `_template/` 建好档案的同时，默认必须在 `agent-hub` 平级真实创建对应的外置数据/工程目录 `../<workspace>/` 并填入 `PROGRESS.md` 的 `workspace:`。未唯一锁定时原样展示选择卡；用户回复代号按本对话最近一张对应卡映射定位；锁定后仅加载目标课题、目标支线和必要资料。
+<!-- agent-hub:end -->
+'@ -replace "`r`n", "`n"
+
+    $newCodexText = $null
+    if (-not (Test-Path -LiteralPath $CodexAgents)) {
+        $newCodexText = $codexBlock.TrimEnd("`n") + "`n"
+    } else {
+        $rawCodex = ([System.IO.File]::ReadAllText($CodexAgents, [System.Text.UTF8Encoding]::new($false))) -replace "`r`n", "`n"
+        $sIdx = $rawCodex.IndexOf($startTag)
+        $eIdx = $rawCodex.IndexOf($endTag)
+        if ($sIdx -ge 0 -and $eIdx -gt $sIdx) {
+            $before = $rawCodex.Substring(0, $sIdx)
+            $after = $rawCodex.Substring($eIdx + $endTag.Length)
+            $newCodexText = ($before + $codexBlock.TrimEnd("`n") + $after).TrimEnd("`n") + "`n"
+        } else {
+            $trimmedCodex = $rawCodex.TrimStart()
+            $h1Matches = [regex]::Matches($trimmedCodex, '(?m)^#\s+')
+            if ($trimmedCodex.StartsWith("# Agent Hub 接力（各工作区通用）") -and $h1Matches.Count -le 1) {
+                $newCodexText = $codexBlock.TrimEnd("`n") + "`n"
+            } elseif ($rawCodex -notmatch "#\s*Agent Hub\s*接力") {
+                if ([string]::IsNullOrWhiteSpace($rawCodex)) {
+                    $newCodexText = $codexBlock.TrimEnd("`n") + "`n"
+                } else {
+                    $newCodexText = $rawCodex.TrimEnd() + "`n`n" + $codexBlock.TrimEnd("`n") + "`n"
+                }
+            } else {
+                Write-Host "[提示] $CodexAgents 已含自定义规则与旧版无围栏 Agent Hub 片段，已跳过自动修改以免覆盖。" -ForegroundColor Yellow
+            }
+        }
+    }
+
+    if ($null -ne $newCodexText) {
+        [System.IO.File]::WriteAllText($CodexAgents, $newCodexText, [System.Text.UTF8Encoding]::new($false))
+        Write-Host "[已同步 Codex 全局规则] $CodexAgents" -ForegroundColor Green
+    }
+}
+
 # 6. 检查 Windows 应用商店假 python 别名占坑，提前提醒（适用于 Codex / Claude Code / Antigravity 全客户端）
 $defaultPy = Get-Command python -ErrorAction SilentlyContinue
 if ($defaultPy -and ($defaultPy.Source -match "WindowsApps\\python")) {

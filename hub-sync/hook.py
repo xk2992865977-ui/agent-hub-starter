@@ -136,6 +136,15 @@ def _parse_user_trigger(text: str) -> tuple[str, str | None] | None:
                 continue
             rest = s[len(pref):]
             if rest and rest[0] not in _SEPARATORS:
+                if pref == "接力":
+                    import re
+
+                    if re.fullmatch(r"\d+(?:[a-zA-Z]|\.\d+)?", rest):
+                        return ("handoff", rest)
+                elif pref in ("工具箱", "工具", "用"):
+                    if s.endswith(("?", "？")) and not _split_tool_query_and_task(rest)[1]:
+                        return None
+                    return ("use", rest)
                 continue
             q = rest.lstrip(_SEPARATORS).strip()
             if s.endswith(("?", "？")) and not (
