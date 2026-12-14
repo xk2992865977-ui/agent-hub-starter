@@ -567,6 +567,8 @@ class SyntheticBoundaryTests(unittest.TestCase):
             tree = discover.render_tree(res)
             self.assertIn("0 个课题", tree)
             self.assertIn("_template/", tree)
+            self.assertIn("../<工作区目录>/", tree)
+            self.assertIn("平级", tree)
 
     def test_progress_escape_link_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as outer_dir:

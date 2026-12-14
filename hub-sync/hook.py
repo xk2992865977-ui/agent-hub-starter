@@ -258,9 +258,16 @@ def _card_response(client: str, card_md: str, next_turn_note: str) -> dict:
 
 def _build_mapping_lines(result: dict, root_posix: str) -> str:
     if result.get("project_count", 0) == 0:
+        from pathlib import Path
+
+        parent_posix = Path(root_posix).parent.as_posix().rstrip("/")
         return (
-            f"0 课题冷启动（根目录 `{root_posix}`）：下一轮用户回复 3 项课题信息后，"
-            f"先查 `{root_posix}/_shared/README.md`，再从 `{root_posix}/_template/` 创建首个课题并提示重跑 link_skills。"
+            f"0 课题冷启动（根目录 `{root_posix}`）：下一轮用户回复 3 项课题信息后："
+            f"1) 先查 `{root_posix}/_shared/README.md`；"
+            f"2) 从 `{root_posix}/_template/` 创建 `{root_posix}/<topic>/`（`SKILL.md.tmpl` 改 `SKILL.md` 并填 `workspace:`）；"
+            f"3) 同步在平级 `{parent_posix}/<workspace>/` 真实创建外置数据/工程目录"
+            f"（默认与 `<topic>` 同名；如指定已有目录则直接关联，仅明确无需时跳过），"
+            f"回复中同时给出两个目录路径（单入口模式无需重跑 `link_skills`）。"
         )
     lines = [
         f"下一轮用户回复代号或关键词选择时，直接跳过 discover.py，并行 read_file `{root_posix}/AGENTS.md`、目标课题 SKILL.md、PROGRESS.md、目标支线卡及挂载的 _shared 档案，用 3-5 行汇报："

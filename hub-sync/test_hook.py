@@ -494,6 +494,34 @@ class UnifiedToolRouterTests(unittest.TestCase):
             }
             self.assertIn(cfg_p.resolve(strict=False), expected_candidates)
 
+    def test_cold_start_hook_requires_sibling_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "agent-hub"
+            root.mkdir(parents=True, exist_ok=True)
+            (root / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+            (root / "_shared").mkdir()
+            (root / "_shared" / "README.md").write_text("# Shared\n", encoding="utf-8")
+            (root / "hub-sync").mkdir()
+            (root / "hub-sync" / "SKILL.md").write_text("# hub-sync\n", encoding="utf-8")
+            resolved = root.resolve(strict=True)
+            parent_posix = resolved.parent.as_posix().rstrip("/")
+
+            for payload in (
+                {"invocationNum": 0, "lastUserInput": "<USER_REQUEST>接力</USER_REQUEST>"},
+                {"hook_event_name": "UserPromptSubmit", "prompt": "接力"},
+            ):
+                with mock.patch.object(hook, "_resolve_root_safe", return_value=(resolved, discover)):
+                    result = hook.handle_payload(payload)
+                msg = (
+                    result["hookSpecificOutput"]["additionalContext"]
+                    if "prompt" in payload
+                    else result["injectSteps"][0]["systemMessage"]["systemMessage"]
+                )
+                self.assertIn("0 课题冷启动", msg)
+                self.assertIn(f"{parent_posix}/<workspace>/", msg)
+                self.assertIn("真实创建外置数据/工程目录", msg)
+                self.assertIn("无需重跑 `link_skills`", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

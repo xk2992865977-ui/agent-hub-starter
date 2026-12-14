@@ -1668,10 +1668,10 @@ def render_tree(result: dict) -> str:
     if result["project_count"] == 0:
         lines.append("扫描到 `agent-hub` 当前为 **0 个课题**（首次使用冷启动模式）：")
         lines.append("")
-        lines.append("请告诉我以下 3 件事，我立即基于 `_template/` 为你建好首个课题档案：")
+        lines.append("请告诉我以下 3 件事，我立即为你同步建好 `agent-hub/<课题名>/` 进度档案（基于 `_template/`）以及平级 `../<工作区目录>/` 数据文件夹：")
         lines.append("1. **课题简称**（全小写连字符，如 `rna-seq-study`）与中文课题名称")
         lines.append("2. **一句话研究目标 / 当前做到哪了**")
-        lines.append("3. **本地数据工作区目录**（默认与 `agent-hub` 平级，大文件不入 `agent-hub`）")
+        lines.append("3. **平级外置数据工作区目录名**（默认与课题简称同名并自动在 `agent-hub` 平级创建，大文件与代码工程放这里、绝不入 `agent-hub`；如已有目录或无需外置目录请注明）")
         if result.get("warnings"):
             lines.append("")
             lines.append("> ⚠️ **发现异常提醒**")
