@@ -122,6 +122,13 @@ Agent Hub 坚持 **Open-Core 透明路线**：**跨会话存档底座、统一�
   ```
 *(先预览变更可加 `-DryRun` / `--dry-run`。)*
 
+* **网络代理与自动降级**：脚本默认自动识别 Windows / macOS 系统代理及代理环境变量（`HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY`），若 `git clone` 失败或超时会自动降级为 HTTPS 压缩包下载；也可显式指定代理与超时：
+  * Windows：`powershell -ExecutionPolicy Bypass -File .\update_hub.ps1 -Proxy http://127.0.0.1:7890 -TimeoutSec 45`
+  * macOS / Linux：`./update_hub.sh --proxy http://127.0.0.1:7890 --timeout 45`
+* **离线压缩包升级**：可直接传入下载好的 `.zip` 压缩包或解压目录：
+  * Windows：`powershell -ExecutionPolicy Bypass -File .\update_hub.ps1 -LocalSource "C:\path\to\agent-hub-starter.zip"`
+  * macOS / Linux：`./update_hub.sh --local-source /path/to/agent-hub-starter.zip`
+
 **四项升级保护**：
 1. 仅增量同步上游公共框架与 `_tools/core/` 开源工具，同步后自动重跑 `link_skills` 刷新挂载与钩子；
 2. **绝不覆盖**你的任何个人课题目录（含同名含 `PROGRESS.md` 自动防撞跳过）；
